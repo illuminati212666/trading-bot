@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Trading Bot Pro - Multi-Marchés USDC</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #07061a; color: white; padding: 20px; margin: 0; }
+        header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #1a1a3a; padding-bottom: 15px; margin-bottom: 20px; }
+        header h1 { margin: 0; font-size: 1.5rem; background: linear-gradient(90deg, #00ffcc, #7700ff); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .grid { display: grid; grid-template-columns: 1fr 350px; gap: 20px; }
+        .card { background: #12122c; padding: 20px; border-radius: 12px; margin-bottom: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); border: 1px solid #1a1a3a; }
+        canvas { max-height: 280px; }
+        table { width: 100%; text-align: left; border-collapse: collapse; }
+        th, td { padding: 10px; border-bottom: 1px solid #1a1a3a; font-size: 13px; }
+        th { color: #a0a0c0; font-weight: 500; }
+        .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 15px; }
+        .metric-box { background: #1a1a3a; padding: 15px; border-radius: 8px; text-align: center; }
+        .metric-box label { display: block; font-size: 11px; color: #888; text-transform: uppercase; }
+        .metric-box span { display: block; font-size: 20px; font-weight: bold; color: #00ffcc; margin-top: 5px; }
+        .positive { color: #00ffcc !important; }
+        .negative { color: #ff4466 !important; }
+        .action-buy { color: #00ffcc; font-weight: bold; }
+        .action-sell { color: #ff4466; font-weight: bold; }
+        .action-wait { color: #888; }
+        input, select { background: #1a1a3a; border: 1px solid #2a2a5a; color: white; padding: 8px; border-radius: 5px; width: 100%; margin-top: 5px; box-sizing: border-box; }
+        button { background: linear-gradient(135deg, #ff0077, #7700ff); border: none; color: white; padding: 10px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 10px; }
+        button:hover { opacity: 0.9; }
+        .logs { background: #0a0917; padding: 10px; border-radius: 5px; font-family: monospace; font-size: 11px; height: 150px; overflow-y: auto; color: #00ffcc; line-height: 1.4; }
+        .position-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #1a1a3a; font-size: 13px; }
+        .market-table td.symbol { font-weight: bold; color: #fff; }
+        .market-table td.rsi.oversold { color: #00ffcc; }
+        .market-table td.rsi.overbought { color: #ff4466; }
+        .badge { padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; }
+        .badge-active { background: rgba(0,255,204,0.2); color: #00ffcc; }
+        .badge-wait { background: rgba(128,128,128,0.2); color: #888; }
+        .positions-table { font-size: 12px; }
+        .positions-table th { font-size: 11px; }
+        .positions-table td { padding: 8px; }
+        .pos-detail { font-size: 11px; color: #888; margin-top: 2px; }
+        .pct-positive { color: #00ffcc; }
+        .pct-negative { color: #ff4466; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Trading Bot Pro — Multi-Marchés USDC</h1>
+        <div style="display:flex; align-items:center; gap:15px;">
+            <div id="connection-status" style="color: #00ffcc;">● Connecté</div>
+            <span id="total-capital" style="font-family:monospace;">Capital: 20.00 USDC</span>
+        </div>
+    </header>
+
+    <div class="grid">
+        <!-- Colonne Principale -->
+        <div>
+            <div class="metrics">
+                <div class="metric-box"><label>Capital Total</label><span id="total-portfolio">20.00</span></div>
+                <div class="metric-box"><label>PnL</label><span id="total-pnl">0.00%</span></div>
+                <div class="metric-box"><label>USDC Disponible</label><span id="usdc-cash">20.00</span></div>
+                <div class="metric-box"><label>Positions</label><span id="active-positions">0 / 4</span></div>
+            </div>
+
+            <div class="card">
+                <h3>📊 Marchés Surveillés</h3>
+                <table class="market-table">
+                    <thead>
+                        <tr><th>Symbole</th><th>Prix</th><th>RSI</th><th>Action</th><th>Score</th><th>Tendance</th></tr>
+                    </thead>
+                    <tbody id="markets-body"></tbody>
+                </table>
+            </div>
+
+            <div class="card">
+                <h3>📈 Portfolio BTC</h3>
+                <canvas id="btcChart"></canvas>
+            </div>
+
+            <div class="card">
+                <h3>📋 Logs</h3>
+                <div class="logs" id="logs"></div>
+            </div>
+        </div>
+
+        <!-- Sidebar -->
+        <div>
+            <div class="card">
+                <h3>💼 Positions Ouvertes</h3>
+                <div id="positions-list">
+                    <div style="color:#888; text-align:center; padding:20px;">Aucune position</div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>⚙️ Configuration Live</h3>
+                <form id="settings-form">
+                    <label>RSI Survente</label>
+                    <input type="number" id="rsiOversold" value="25" step="1" min="10" max="40">
+                    <label>RSI Surachat</label>
+                    <input type="number" id="rsiOverbought" value="75" step="1" max="90" min="60">
+                    <label>Risque/Trade (USDC)</label>
+                    <input type="number" id="riskPerTrade" value="3" step="1" min="1" max="10">
+                    <label>Max Positions</label>
+                    <input type="number" id="maxPositions" value="4" step="1" min="1" max="10">
+                    <button type="submit">Appliquer</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        const btcPrices = [], btcTimes = [];
+        const btcCtx = document.getElementById('btcChart').getContext('2d');
+        const btcChart = new Chart(btcCtx, {
+            type: 'line',
+            data: { labels: btcTimes, datasets: [{ label: 'BTC/USDC', data: btcPrices, borderColor: '#00ffcc', fill: false, tension: 0.2, pointRadius: 2 }] },
+            options: { responsive: true, maintainAspectRatio: false, scales: { x: { display: false }, y: { grid: { color: '#1a1a3a' }, ticks: { color: '#888' } } }, plugins: { legend: { labels: { color: '#888' } } } }
+        });
+
+        socket.on('connect', () => document.getElementById('connection-status').innerHTML = '● Connecté');
+        socket.on('disconnect', () => document.getElementById('connection-status').innerHTML = '○ Déconnecté');
+
+        socket.on('bot-update', (data) => {
+            // Métriques principales - parser strings en numbers
+            const total = parseFloat(data.portfolio?.total) || 20;
+            const usdc = parseFloat(data.portfolio?.usdc) || 20;
+            const pnlPct = data.portfolio?.pnlPct || '0.00%';
+            document.getElementById('total-portfolio').textContent = total.toFixed(2);
+            document.getElementById('total-capital').textContent = `Capital: ${total.toFixed(2)} USDC`;
+            document.getElementById('total-pnl').textContent = pnlPct;
+            document.getElementById('total-pnl').className = pnlPct.startsWith('-') ? 'negative' : 'positive';
+            document.getElementById('usdc-cash').textContent = usdc.toFixed(2);
+            document.getElementById('active-positions').textContent = `${data.portfolio?.activePositions || 0} / ${data.portfolio?.maxPositions || 4}`;
+
+            // BTC Chart
+            if (data.markets?.['BTC/USDC']) {
+                const price = parseFloat(data.markets['BTC/USDC'].price);
+                const now = new Date().toLocaleTimeString();
+                btcPrices.push(price);
+                btcTimes.push(now);
+                if (btcPrices.length > 60) { btcPrices.shift(); btcTimes.shift(); }
+                btcChart.update('none');
+            }
+
+            // Table marchés
+            const marketsBody = document.getElementById('markets-body');
+            marketsBody.innerHTML = '';
+            for (const [symbol, m] of Object.entries(data.markets || {})) {
+                const tr = document.createElement('tr');
+                const rsiClass = m.rsi < 25 ? 'oversold' : (m.rsi > 75 ? 'overbought' : '');
+                const actionClass = m.action === 'BUY' ? 'action-buy' : (m.action === 'SELL' ? 'action-sell' : 'action-wait');
+                tr.innerHTML = `
+                    <td class="symbol">${symbol} ${m.quantum || ''} ${m.btc || ''}</td>
+                    <td>$${parseFloat(m.price).toLocaleString()}</td>
+                    <td class="rsi ${rsiClass}">${m.rsi}</td>
+                    <td class="${actionClass}">${m.action}</td>
+                    <td>${m.score}</td>
+                    <td>${m.trend}</td>
+                `;
+                marketsBody.appendChild(tr);
+            }
+
+            // Positions détaillées
+            const positionsDiv = document.getElementById('positions-list');
+            const positions = data.positions || {};
+            if (Object.keys(positions).length === 0) {
+                positionsDiv.innerHTML = '<div style="color:#888; text-align:center; padding:20px;">Aucune position</div>';
+            } else {
+                let html = '<table class="positions-table"><thead><tr><th>Symbole</th><th>Qté</th><th>Entrée</th><th>Actuel</th><th>PnL</th><th>TS</th><th>TP</th><th>SL</th></tr></thead><tbody>';
+                for (const [symbol, p] of Object.entries(positions)) {
+                    const unrealized = parseFloat(p.unrealized) || 0;
+                    const pnlClass = unrealized >= 0 ? 'pct-positive' : 'pct-negative';
+                    html += `
+                        <tr>
+                            <td><strong>${symbol}</strong></td>
+                            <td>${p.amount}</td>
+                            <td>$${p.entry}</td>
+                            <td>$${p.current || p.entry}</td>
+                            <td class="${pnlClass}">${unrealized >= 0 ? '+' : ''}${unrealized.toFixed(2)} USDC</td>
+                            <td>$${p.ts}</td>
+                            <td>$${p.tp}</td>
+                            <td>$${p.sl}</td>
+                        </tr>`;
+                }
+                html += '</tbody></table>';
+                positionsDiv.innerHTML = html;
+            }
+
+            // Logs
+            const logs = document.getElementById('logs');
+            const time = new Date().toLocaleTimeString();
+            logs.innerHTML += `[${time}] Portfolio: ${data.portfolio?.total?.toFixed(2)} USDC | Positions: ${data.portfolio?.activePositions || 0}/${data.portfolio?.maxPositions || 4}<br>`;
+            logs.scrollTop = logs.scrollHeight;
+        });
+
+        // Settings Form
+        document.getElementById('settings-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            // Note: This would need backend support to actually change bot params
+            alert('Modification locale - nécessite redémarrage du bot via .env');
+        });
+
+        // Load initial status
+        fetch('/api/status').then(r => r.json()).then(data => {
+            if (data && Object.keys(data).length) socket.emit('bot-update', data);
+        });
+    </script>
+</body>
+</html>
