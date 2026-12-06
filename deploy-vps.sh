@@ -7,7 +7,7 @@
 
 set -e
 
-REPO_URL="https://github.com/<TON_USER>/<TON_REPO>.git"  # ⚠️ MODIFIE CETTE LIGNE
+REPO_URL="https://github.com/illuminati212666/trading-bot.git"
 BRANCH="main"
 APP_DIR="/opt/trading-bot"
 SERVICE_NAME="coinbase-bot"
