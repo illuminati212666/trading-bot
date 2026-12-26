@@ -1,6 +1,7 @@
 const CoinbaseLiveTrader = require('./coinbase-live');
 const { evaluateStrategy } = require('./strategy');
 const { emitData } = require('./server');
+const { fetchAllMarkets, getMarketHealth } = require('./market-data');
 const indicators = require('./indicators');
 require('dotenv').config();
 
@@ -56,20 +57,6 @@ function getQuantumMultiplier(symbol) {
   if (PRIORITY_WATCH.has(base)) return 1.0; // BTC/ETH standard
   if (QUANTUM_CRYPTOS.has(base)) return QUANTUM_BOOST; // Boost quantum
   return 0.8; // Autres
-}
-
-async function fetchAllMarkets() {
-  const results = {};
-  for (const symbol of SYMBOLS) {
-    try {
-      const ohlcv = await trader.exchange.fetchOHLCV(symbol, '1m', undefined, 100);
-      const candles = ohlcv.map(c => ({ timestamp: c[0], open: c[1], high: c[2], low: c[3], close: c[4], volume: c[5] }));
-      results[symbol] = candles;
-    } catch (e) {
-      console.error(`Erreur fetch ${symbol}:`, e.message);
-    }
-  }
-  return results;
 }
 
 function analyzeSymbol(symbol, candles) {
@@ -148,6 +135,14 @@ function analyzeSymbol(symbol, candles) {
 }
 
 async function startMultiMarketLiveLoop() {
+  emitData({
+    status: 'starting',
+    healthy: false,
+    live: false,
+    error: 'En attente de données du bot',
+    markets: {},
+    positions: {}
+  });
   console.log(`=== BOT COINBASE LIVE - QUANTUM FOCUS + BTC WATCH ===`);
   console.log(`Symboles: ${SYMBOLS.join(', ')}`);
   console.log(`Budget: ${BUDGET_USDC} USDC | Risque/trade: ${RISK_PER_TRADE} USDC | Max positions: ${MAX_POSITIONS}`);
@@ -156,7 +151,7 @@ async function startMultiMarketLiveLoop() {
 
   if (!trader.paperTrading) {
     const balance = await trader.fetchBalance();
-    Object.assign(portfolio, balance);
+    portfolio = { ...balance, USDC: Number(balance.USDC) || 0 };
     console.log(`Solde Coinbase:`, portfolio);
     // Sync positions from actual exchange balances
     const syncedPositions = syncPositionsFromBalance(balance);
@@ -166,7 +161,17 @@ async function startMultiMarketLiveLoop() {
 
   setInterval(async () => {
     try {
-      const markets = await fetchAllMarkets();
+      const { markets, errors } = await fetchAllMarkets(trader.exchange, SYMBOLS);
+      const marketHealth = getMarketHealth(markets, errors);
+      if (Object.keys(markets).length === 0) {
+        emitData({
+          ...marketHealth,
+          live: false,
+          markets: {},
+          positions: {}
+        });
+        return;
+      }
       const analyses = {};
       let totalValue = portfolio.USDC || 0;
       let activePositions = 0;
@@ -286,6 +291,7 @@ async function startMultiMarketLiveLoop() {
         price: analyses['BTC/USDC']?.price?.toFixed(2) || 'N/A',
         rsi: analyses['BTC/USDC']?.rsi?.toFixed(2) || 'N/A',
         action: 'MULTI',
+        ...marketHealth,
         portfolio: {
           usdc: (portfolio.USDC || 0).toFixed(2),
           total: totalPortfolioValue.toFixed(2),
@@ -331,7 +337,7 @@ async function startMultiMarketLiveLoop() {
       // Log résumé
       const btcAction = analyses['BTC/USDC']?.action || 'WAIT';
       const btcRsi = analyses['BTC/USDC']?.rsi?.toFixed(1) || 'N/A';
-      console.log(`[${new Date().toLocaleTimeString()}] ₿ BTC: ${analyses['BTC/USDC']?.price?.toFixed(0)}$ | RSI: ${btcRsi} | ${btcAction} | Portfolio: ${totalPortfolioValue.toFixed(2)} (${pnlPct}%) | Positions: ${activePositions}/${MAX_POSITIONS}`);
+      console.log(`[${new Date().toLocaleTimeString()}] ₿ BTC: ${analyses['BTC/USDC']?.price?.toFixed(0) || 'N/A'}$ | RSI: ${btcRsi} | ${btcAction} | Portfolio: ${totalPortfolioValue.toFixed(2)} (${pnlPct}%) | Positions: ${activePositions}/${MAX_POSITIONS}`);
 
       // Log top opportunities
       const opportunities = Object.entries(analyses)
@@ -343,9 +349,30 @@ async function startMultiMarketLiveLoop() {
       }
 
     } catch (error) {
-      console.error('Erreur boucle multi:', error.message);
+      const message = error && error.message ? error.message : String(error);
+      console.error('Erreur boucle multi:', message);
+      emitData({
+        status: 'error',
+        healthy: false,
+        live: false,
+        error: message,
+        markets: {},
+        positions: {}
+      });
     }
   }, 10000);
 }
 
-startMultiMarketLiveLoop();
+startMultiMarketLiveLoop().catch(error => {
+  const detail = error && error.message ? error.message : String(error);
+  const message = `Démarrage impossible : ${detail}`;
+  console.error(message);
+  emitData({
+    status: 'error',
+    healthy: false,
+    live: false,
+    error: message,
+    markets: {},
+    positions: {}
+  });
+});

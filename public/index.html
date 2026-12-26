@@ -47,8 +47,9 @@
     <header>
         <h1>Trading Bot Pro — Multi-Marchés USDC</h1>
         <div style="display:flex; align-items:center; gap:15px;">
-            <div id="connection-status" style="color: #00ffcc;">● Connecté</div>
-            <span id="total-capital" style="font-family:monospace;">Capital: 20.00 USDC</span>
+            <div id="connection-status" style="color: #00ffcc;">● Dashboard connecté</div>
+            <div id="bot-health" style="color: #ffcc66;">Bot en attente de données</div>
+            <span id="total-capital" style="font-family:monospace;">Capital: -- USDC</span>
         </div>
     </header>
 
@@ -56,10 +57,10 @@
         <!-- Colonne Principale -->
         <div>
             <div class="metrics">
-                <div class="metric-box"><label>Capital Total</label><span id="total-portfolio">20.00</span></div>
-                <div class="metric-box"><label>PnL</label><span id="total-pnl">0.00%</span></div>
-                <div class="metric-box"><label>USDC Disponible</label><span id="usdc-cash">20.00</span></div>
-                <div class="metric-box"><label>Positions</label><span id="active-positions">0 / 4</span></div>
+                <div class="metric-box"><label>Capital Total</label><span id="total-portfolio">--</span></div>
+                <div class="metric-box"><label>PnL</label><span id="total-pnl">--</span></div>
+                <div class="metric-box"><label>USDC Disponible</label><span id="usdc-cash">--</span></div>
+                <div class="metric-box"><label>Positions</label><span id="active-positions">-- / --</span></div>
             </div>
 
             <div class="card">
@@ -119,29 +120,49 @@
             options: { responsive: true, maintainAspectRatio: false, scales: { x: { display: false }, y: { grid: { color: '#1a1a3a' }, ticks: { color: '#888' } } }, plugins: { legend: { labels: { color: '#888' } } } }
         });
 
-        socket.on('connect', () => document.getElementById('connection-status').innerHTML = '● Connecté');
-        socket.on('disconnect', () => document.getElementById('connection-status').innerHTML = '○ Déconnecté');
+        socket.on('connect', () => document.getElementById('connection-status').textContent = '● Dashboard connecté');
+        socket.on('disconnect', () => document.getElementById('connection-status').textContent = '○ Dashboard déconnecté');
 
         socket.on('bot-update', (data) => {
-            // Métriques principales - parser strings en numbers
-            const total = parseFloat(data.portfolio?.total) || 20;
-            const usdc = parseFloat(data.portfolio?.usdc) || 20;
-            const pnlPct = data.portfolio?.pnlPct || '0.00%';
-            document.getElementById('total-portfolio').textContent = total.toFixed(2);
-            document.getElementById('total-capital').textContent = `Capital: ${total.toFixed(2)} USDC`;
+            const health = document.getElementById('bot-health');
+            const hasMarkets = Object.keys(data.markets || {}).length > 0;
+            if (data.status === 'starting') {
+                health.textContent = 'Bot en attente de données';
+                health.style.color = '#ffcc66';
+            } else if (data.status === 'error' || !hasMarkets) {
+                health.textContent = data.error || 'Erreur : aucune donnée de marché';
+                health.style.color = '#ff4466';
+            } else if (data.status === 'degraded' || data.healthy !== true) {
+                health.textContent = data.error || 'Données de marché incomplètes';
+                health.style.color = '#ffcc66';
+            } else {
+                health.textContent = data.live ? 'Bot live opérationnel' : 'Bot simulation opérationnel';
+                health.style.color = '#00ffcc';
+            }
+
+            const total = Number(data.portfolio?.total);
+            const usdc = Number(data.portfolio?.usdc);
+            const totalDisplay = Number.isFinite(total) ? total.toFixed(2) : '--';
+            const usdcDisplay = Number.isFinite(usdc) ? usdc.toFixed(2) : '--';
+            const pnlPct = data.portfolio?.pnlPct || '--';
+            document.getElementById('total-portfolio').textContent = totalDisplay;
+            document.getElementById('total-capital').textContent = `Capital: ${totalDisplay} USDC`;
             document.getElementById('total-pnl').textContent = pnlPct;
             document.getElementById('total-pnl').className = pnlPct.startsWith('-') ? 'negative' : 'positive';
-            document.getElementById('usdc-cash').textContent = usdc.toFixed(2);
-            document.getElementById('active-positions').textContent = `${data.portfolio?.activePositions || 0} / ${data.portfolio?.maxPositions || 4}`;
+            document.getElementById('usdc-cash').textContent = usdcDisplay;
+            document.getElementById('active-positions').textContent =
+                `${data.portfolio?.activePositions ?? '--'} / ${data.portfolio?.maxPositions ?? '--'}`;
 
             // BTC Chart
             if (data.markets?.['BTC/USDC']) {
                 const price = parseFloat(data.markets['BTC/USDC'].price);
                 const now = new Date().toLocaleTimeString();
-                btcPrices.push(price);
-                btcTimes.push(now);
-                if (btcPrices.length > 60) { btcPrices.shift(); btcTimes.shift(); }
-                btcChart.update('none');
+                if (Number.isFinite(price)) {
+                    btcPrices.push(price);
+                    btcTimes.push(now);
+                    if (btcPrices.length > 60) { btcPrices.shift(); btcTimes.shift(); }
+                    btcChart.update('none');
+                }
             }
 
             // Table marchés
@@ -191,7 +212,7 @@
             // Logs
             const logs = document.getElementById('logs');
             const time = new Date().toLocaleTimeString();
-            logs.innerHTML += `[${time}] Portfolio: ${data.portfolio?.total?.toFixed(2)} USDC | Positions: ${data.portfolio?.activePositions || 0}/${data.portfolio?.maxPositions || 4}<br>`;
+            logs.innerHTML += `[${time}] Portfolio: ${totalDisplay} USDC | Positions: ${data.portfolio?.activePositions ?? '--'}/${data.portfolio?.maxPositions ?? '--'}<br>`;
             logs.scrollTop = logs.scrollHeight;
         });
 

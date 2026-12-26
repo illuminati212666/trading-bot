@@ -8,10 +8,6 @@ class CoinbaseLiveTrader {
     this.passphrase = process.env.COINBASE_API_PASSPHRASE || '';
     this.paperTrading = process.env.PAPER_TRADING === 'true';
 
-    console.log('[DEBUG] API Key:', this.apiKey);
-    console.log('[DEBUG] Passphrase length:', this.passphrase.length);
-    console.log('[DEBUG] Secret starts with:', this.apiSecret ? this.apiSecret.substring(0, 30) : 'UNDEFINED');
-
     this.exchange = new ccxt.coinbase({
       apiKey: this.apiKey,
       secret: this.apiSecret,
@@ -27,20 +23,16 @@ class CoinbaseLiveTrader {
     if (this.paperTrading) {
       return { USDC: 20, BTC: 0 };
     }
-    try {
-      const balance = await this.exchange.fetchBalance();
-      console.log('[DEBUG] Balance raw:', JSON.stringify(balance, null, 2));
-      const free = balance.free || {};
-      if (!free.USDC || free.USDC === 0) free.USDC = 20;
-      return free;
-    } catch (error) {
-      console.error('Erreur balance:', error.message);
-      if (error.response) {
-        console.error('  Status:', error.response.status);
-        console.error('  Data:', JSON.stringify(error.response.data, null, 2));
-      }
-      return { USDC: 20, BTC: 0 };
+    const balance = await this.exchange.fetchBalance();
+    if (!balance || !balance.free || typeof balance.free !== 'object') {
+      throw new Error('Coinbase returned an invalid balance response');
     }
+
+    const usdc = Number(balance.free.USDC || 0);
+    if (!Number.isFinite(usdc) || usdc < 0) {
+      throw new Error('Coinbase returned an invalid USDC balance');
+    }
+    return { ...balance.free, USDC: usdc };
   }
 
   async executeRealOrder(symbol, side, amount, price) {
