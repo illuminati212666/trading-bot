@@ -12,8 +12,15 @@ const io = new Server(server, {
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Store latest data for new connections
-let latestDashboardData = {};
+// Keep startup state explicit until the bot publishes valid market data.
+let latestDashboardData = {
+  status: 'starting',
+  healthy: false,
+  live: false,
+  error: 'En attente de données du bot',
+  markets: {},
+  positions: {}
+};
 
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
